@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+.env
+*.tmp
+*.ogg
+*.mp3
+*.wav
+.DS_Store
