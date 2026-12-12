@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
@@ -21,6 +20,7 @@ from playwright.async_api import (
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
+    Application,
     ApplicationBuilder,
     CallbackQueryHandler,
     CommandHandler,
@@ -37,7 +37,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9288421952:AAH_2XoFSY7c60cNbZkXl7iqk0igt09TS
 REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 JIOSAAVN_API_BASE = os.getenv("JIOSAAVN_API_BASE", "https://saavn.dev/api/search/songs").strip()
 
-# Designated Instagram controller handle
 IG_CONTROLLER_USERNAME = os.getenv("IG_CONTROLLER_USERNAME", "nex9m").strip().lstrip("@").lower()
 
 DEFAULT_SESSION_ID = os.getenv(
@@ -46,7 +45,7 @@ DEFAULT_SESSION_ID = os.getenv(
 ).strip()
 
 BRAND_MARK = "𝗦𝗠𝗪🚩"
-APP_VERSION = "4.0.0-NEX9M-CLEAN-FULL"
+APP_VERSION = "4.0.1-NEX9M-HOTFIX"
 
 INSTAGRAM_BASE_URL = "https://www.instagram.com/"
 INBOX_URL = "https://www.instagram.com/direct/inbox/"
@@ -90,7 +89,6 @@ class BotState:
     gcs: List[GCEntry] = field(default_factory=list)
     active_gc: Optional[GCEntry] = None
 
-    # Full-length audio playback state (no cutting)
     audio_proc: Optional[asyncio.subprocess.Process] = None
     current_source: Optional[str] = None
     current_label: str = "None"
@@ -98,7 +96,6 @@ class BotState:
     is_stopped: bool = False
     temp_files: List[str] = field(default_factory=list)
 
-    # Browser & GC listener
     pw: Optional[Playwright] = None
     browser: Optional[Browser] = None
     context: Optional[BrowserContext] = None
@@ -205,7 +202,6 @@ async def stop_audio_stream() -> None:
 
 
 async def stream_full_clear_audio(source_input: str, label: str, boost: float = 2.2) -> None:
-    """Streams the entire track from start to finish with clean, loud voice/audio filtering."""
     await stop_audio_stream()
 
     STATE.current_source = source_input
@@ -213,7 +209,6 @@ async def stream_full_clear_audio(source_input: str, label: str, boost: float = 
     STATE.current_boost = boost
     STATE.is_stopped = False
 
-    # Clean, non-clipping loudness & clarity chain streamed at 48kHz stereo into PulseAudio
     audio_filter = (
         f"highpass=f=60,lowpass=f=15000,volume={boost},"
         f"acompressor=threshold=-16dB:ratio=3:attack=10:release=150,dynaudnorm=f=150:g=7"
@@ -381,7 +376,6 @@ def build_ping_text() -> str:
 
 
 async def listen_gc_commands(app: Application) -> None:
-    """Listens for commands in the active admin GC from controller `@nex9m`."""
     while STATE.connected and STATE.page:
         try:
             if not STATE.active_gc or not STATE.active_gc.is_admin:
@@ -404,7 +398,6 @@ async def listen_gc_commands(app: Application) -> None:
                 STATE.seen_events.add(line)
                 low = line.lower()
 
-                # Only process commands associated with controller handle @nex9m
                 if STATE.controller_ig not in low:
                     continue
 
@@ -730,7 +723,7 @@ async def audio_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     )
 
 
-async def post_init(app) -> None:
+async def post_init(app: Application) -> None:
     asyncio.create_task(startup_connect(app))
 
 
