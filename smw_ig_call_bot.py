@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import os
 import subprocess
@@ -31,7 +30,7 @@ from telegram.ext import (
 )
 
 # ==============================================================================
-# 𝗦𝗠𝗪🚩 CONFIGURATION (BOT (9) LOGIN FLOW + nex9m + FULL CLEAR AUDIO)
+# 𝗦𝗠𝗪🚩 CONFIGURATION (PILLOW FIXED + INSTAGRAPI LOGIN + nex9m + FULL AUDIO)
 # ==============================================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9288421952:AAH_2XoFSY7c60cNbZkXl7iqk0igt09TSEc").strip()
@@ -44,7 +43,7 @@ DEFAULT_SESSION_ID = os.getenv(
 ).strip()
 
 BRAND_MARK = "𝗦𝗠𝗪🚩"
-APP_VERSION = "7.0.0-BOT9-LOGIN-SMW"
+APP_VERSION = "7.1.0-SMW-PIL-FIXED"
 
 IG_ANDROID_USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 11; SM-G998B Build/RP1A.200720.012; wv) "
@@ -157,7 +156,7 @@ def main_keyboard() -> InlineKeyboardMarkup:
 
 
 # ==============================================================================
-# BOT (9)-STYLE INSTAGRAPI SESSION LOGIN & ADMIN GC DISCOVERY
+# INSTAGRAPI SESSION LOGIN & ADMIN GC DISCOVERY
 # ==============================================================================
 
 
