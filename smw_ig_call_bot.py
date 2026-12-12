@@ -6,17 +6,10 @@ import sys
 import tempfile
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple
 
 import aiohttp
-from playwright.async_api import (
-    Browser,
-    BrowserContext,
-    Error as PlaywrightError,
-    Page,
-    Playwright,
-    async_playwright,
-)
+from instagrapi import Client as IGClient
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
@@ -30,53 +23,33 @@ from telegram.ext import (
 )
 
 # ==============================================================================
-# 𝗦𝗠𝗪🚩 CONFIGURATION (nex9m CONTROLLER + STRICT ENGLISH UI + FULL AUDIO)
+# 𝗦𝗠𝗪🚩 CONFIGURATION (INSTAGRAPI LOGIN + nex9m DUAL CONTROL + FULL AUDIO)
 # ==============================================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9288421952:AAH_2XoFSY7c60cNbZkXl7iqk0igt09TSEc").strip()
-REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 JIOSAAVN_API_BASE = os.getenv("JIOSAAVN_API_BASE", "https://saavn.dev/api/search/songs").strip()
 
 IG_CONTROLLER_USERNAME = os.getenv("IG_CONTROLLER_USERNAME", "nex9m").strip().lstrip("@").lower()
-
 DEFAULT_SESSION_ID = os.getenv(
     "IG_SESSION_ID",
     urllib.parse.unquote("80432858587%3AVJcagoWWLAEMML%3A28%3AAYkrKG0WrAeGg1VUUqPsASCK48oKHTRUB2wTl5yQLA"),
 ).strip()
 
 BRAND_MARK = "𝗦𝗠𝗪🚩"
-APP_VERSION = "4.0.1-NEX9M-HOTFIX"
-
-INSTAGRAM_BASE_URL = "https://www.instagram.com/"
-INBOX_URL = "https://www.instagram.com/direct/inbox/"
-
-DEFAULT_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/122.0.0.0 Safari/537.36"
-)
-
-DEFAULT_BROWSER_ARGS: List[str] = [
-    "--no-sandbox",
-    "--disable-dev-shm-usage",
-    "--disable-gpu",
-    "--use-fake-ui-for-media-stream",
-    "--autoplay-policy=no-user-gesture-required",
-]
+APP_VERSION = "6.0.0-SMW-SOLID"
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
     stream=sys.stdout,
 )
-logger = logging.getLogger("SMW-IG-CALL")
+logger = logging.getLogger("SMW-GC-BOT")
 
 
 @dataclass
-class GCEntry:
-    gc_id: str
-    name: str
-    url: str
+class GCThreadItem:
+    thread_id: str
+    title: str
     is_admin: bool = False
 
 
@@ -84,24 +57,22 @@ class GCEntry:
 class BotState:
     session_id: str = DEFAULT_SESSION_ID
     controller_ig: str = IG_CONTROLLER_USERNAME
-    connected: bool = False
-    in_call: bool = False
-    gcs: List[GCEntry] = field(default_factory=list)
-    active_gc: Optional[GCEntry] = None
+    ig_client: Optional[IGClient] = None
+    logged_in_user: Optional[str] = None
+    is_logged_in: bool = False
+
+    gcs: List[GCThreadItem] = field(default_factory=list)
+    active_gc: Optional[GCThreadItem] = None
 
     audio_proc: Optional[asyncio.subprocess.Process] = None
     current_source: Optional[str] = None
     current_label: str = "None"
     current_boost: float = 2.2
-    is_stopped: bool = False
     temp_files: List[str] = field(default_factory=list)
 
-    pw: Optional[Playwright] = None
-    browser: Optional[Browser] = None
-    context: Optional[BrowserContext] = None
-    page: Optional[Page] = None
     listener_task: Optional[asyncio.Task] = None
-    seen_events: Set[str] = field(default_factory=set)
+    login_task: Optional[asyncio.Task] = None
+    processed_msg_ids: Set[str] = field(default_factory=set)
     notified_chats: Set[int] = field(default_factory=set)
 
 
@@ -113,19 +84,19 @@ STATE = BotState()
 # ==============================================================================
 
 
-def control_keyboard() -> InlineKeyboardMarkup:
+def main_keyboard() -> InlineKeyboardMarkup:
     rows: List[List[InlineKeyboardButton]] = []
     for idx, gc in enumerate(STATE.gcs):
-        active_mark = "✅ " if (STATE.active_gc and STATE.active_gc.gc_id == gc.gc_id) else ""
-        admin_mark = "👑" if gc.is_admin else "🔒"
+        active_icon = "✅ " if (STATE.active_gc and STATE.active_gc.thread_id == gc.thread_id) else ""
+        admin_icon = "👑" if gc.is_admin else "🔒"
         rows.append(
-            [InlineKeyboardButton(f"{BRAND_MARK} {active_mark}{admin_mark} {gc.name[:28]}", callback_data=f"gc:sel:{idx}")]
+            [InlineKeyboardButton(f"{BRAND_MARK} {active_icon}{admin_icon} {gc.title[:28]}", callback_data=f"gc:sel:{idx}")]
         )
 
     rows.append(
         [
-            InlineKeyboardButton(f"{BRAND_MARK} Call GC 📞", callback_data="act:call"),
             InlineKeyboardButton(f"{BRAND_MARK} Ping 🏓", callback_data="act:ping"),
+            InlineKeyboardButton(f"{BRAND_MARK} Status 📊", callback_data="act:status"),
         ]
     )
     rows.append(
@@ -137,10 +108,112 @@ def control_keyboard() -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton(f"{BRAND_MARK} Refresh GCs 🔄", callback_data="gc:refresh"),
-            InlineKeyboardButton(f"{BRAND_MARK} Status 📊", callback_data="act:status"),
         ]
     )
     return InlineKeyboardMarkup(rows)
+
+
+# ==============================================================================
+# INSTAGRAPI LOGIN WITH AUTO-RETRY & GC DISCOVERY
+# ==============================================================================
+
+
+def _sync_connect_and_list_gcs(session_id: str) -> Tuple[IGClient, str, List[GCThreadItem]]:
+    cl = IGClient()
+    cl.login_by_sessionid(session_id)
+    acct = cl.account_info()
+    my_pk = int(acct.pk)
+    username = str(acct.username)
+
+    threads = cl.direct_threads(amount=15)
+    found: List[GCThreadItem] = []
+
+    for th in threads:
+        users = getattr(th, "users", []) or []
+        is_group = bool(getattr(th, "is_group", False)) or len(users) > 1
+        if not is_group:
+            continue
+
+        title = str(getattr(th, "thread_title", "") or "").strip()
+        if not title:
+            names = [str(getattr(u, "username", "")) for u in users if getattr(u, "username", "")]
+            title = ", ".join(names[:3]) if names else f"GC {th.id}"
+
+        admin_ids = getattr(th, "admin_user_ids", None) or getattr(th, "admins", None) or []
+        admin_set = set()
+        for a in admin_ids:
+            if isinstance(a, dict) and "pk" in a:
+                admin_set.add(int(a["pk"]))
+            elif hasattr(a, "pk"):
+                admin_set.add(int(a.pk))
+            else:
+                try:
+                    admin_set.add(int(a))
+                except Exception:
+                    pass
+
+        # If admin list isn't populated in payload, treat group as accessible unless explicitly non-admin
+        is_admin = (my_pk in admin_set) if admin_set else True
+        found.append(GCThreadItem(thread_id=str(th.id), title=title, is_admin=is_admin))
+
+    return cl, username, found
+
+
+async def send_gc_message(thread_id: str, text: str) -> bool:
+    if not STATE.ig_client or not STATE.is_logged_in:
+        return False
+    try:
+        await asyncio.to_thread(STATE.ig_client.direct_send, text, thread_ids=[thread_id])
+        return True
+    except Exception as exc:
+        logger.warning("[%s] GC send failed (%s): %s", BRAND_MARK, thread_id, exc)
+        return False
+
+
+async def login_loop(app: Application) -> None:
+    while not STATE.is_logged_in:
+        try:
+            logger.info("[%s] Connecting & logging in with Session ID...", BRAND_MARK)
+            cl, username, gcs = await asyncio.to_thread(_sync_connect_and_list_gcs, STATE.session_id)
+            STATE.ig_client = cl
+            STATE.logged_in_user = username
+            STATE.gcs = gcs
+            STATE.is_logged_in = True
+
+            admin_gcs = [g for g in gcs if g.is_admin]
+            target_gc = admin_gcs[0] if admin_gcs else (gcs[0] if gcs else None)
+            STATE.active_gc = target_gc
+
+            if target_gc:
+                await send_gc_message(
+                    target_gc.thread_id,
+                    f"{BRAND_MARK} Bot has been successfully started and connected via Session ID! Active GC: {target_gc.title} | Controller: @{STATE.controller_ig}",
+                )
+
+            if not STATE.listener_task or STATE.listener_task.done():
+                STATE.listener_task = asyncio.create_task(gc_command_listener(app))
+
+            logger.info("[%s] Logged in as @%s | GCs: %d", BRAND_MARK, username, len(gcs))
+
+            for chat_id in list(STATE.notified_chats):
+                await app.bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"╔══════════════════════════════╗\n"
+                        f"  ⚡ *{BRAND_MARK} BOT STARTED & CONNECTED* ⚡\n"
+                        f"╚══════════════════════════════╝\n"
+                        f"✅ *Bot has been successfully started and connected via Session ID!*\n"
+                        f"👤 *Account:* `@{username}`\n"
+                        f"👑 *Controller:* `@{STATE.controller_ig}`\n"
+                        f"🛡️ *Active GC:* `{target_gc.title if target_gc else 'None'}`"
+                    ),
+                    parse_mode=ParseMode.MARKDOWN,
+                    reply_markup=main_keyboard(),
+                )
+        except Exception as exc:
+            STATE.is_logged_in = False
+            logger.error("[%s] Login failed: %s. Retrying in 10 seconds...", BRAND_MARK, exc)
+            await asyncio.sleep(10)
 
 
 # ==============================================================================
@@ -187,7 +260,7 @@ async def search_jiosaavn_song(query: str) -> Optional[Dict[str, str]]:
     return None
 
 
-async def stop_audio_stream() -> None:
+async def stop_current_audio() -> None:
     if STATE.audio_proc and STATE.audio_proc.returncode is None:
         try:
             STATE.audio_proc.terminate()
@@ -198,16 +271,13 @@ async def stop_audio_stream() -> None:
             except Exception:
                 pass
     STATE.audio_proc = None
-    STATE.is_stopped = True
 
 
-async def stream_full_clear_audio(source_input: str, label: str, boost: float = 2.2) -> None:
-    await stop_audio_stream()
-
+async def play_full_clear(source_input: str, label: str, boost: float = 2.2) -> None:
+    await stop_current_audio()
     STATE.current_source = source_input
     STATE.current_label = label
     STATE.current_boost = boost
-    STATE.is_stopped = False
 
     audio_filter = (
         f"highpass=f=60,lowpass=f=15000,volume={boost},"
@@ -239,284 +309,98 @@ async def stream_full_clear_audio(source_input: str, label: str, boost: float = 
     )
 
 
-async def replay_full_current_audio() -> str:
+async def replay_full() -> str:
     if not STATE.current_source:
         raise RuntimeError("No audio track loaded to replay.")
-    await stream_full_clear_audio(STATE.current_source, STATE.current_label, boost=STATE.current_boost)
+    await play_full_clear(STATE.current_source, STATE.current_label, boost=STATE.current_boost)
     return f"Replaying full track from start: {STATE.current_label}"
 
 
-# ==============================================================================
-# INSTAGRAM GC CONNECTION, ADMIN CHECK & nex9m COMMAND LISTENER
-# ==============================================================================
-
-
-async def send_gc_message(page: Page, text: str) -> bool:
-    selectors = [
-        'div[role="textbox"][contenteditable="true"]',
-        'div[role="textbox"]',
-        'textarea[placeholder*="Message"]',
-    ]
-    for sel in selectors:
-        loc = page.locator(sel).last
-        if await loc.count() > 0:
-            try:
-                await loc.click(timeout=4000)
-                await loc.fill(text)
-                await page.keyboard.press("Enter")
-                return True
-            except PlaywrightError:
-                continue
-    return False
-
-
-async def discover_gcs(page: Page) -> List[GCEntry]:
-    await page.goto(INBOX_URL, wait_until="domcontentloaded", timeout=60000)
-    await asyncio.sleep(3.0)
-
-    raw_items: List[Dict[str, str]] = await page.evaluate(
-        """
-        () => {
-            const anchors = Array.from(document.querySelectorAll('a[href*="/direct/t/"]'));
-            const seen = new Set();
-            const out = [];
-            for (const a of anchors) {
-                const href = a.getAttribute('href') || '';
-                const m = href.match(/\\/direct\\/t\\/(\\d+)/);
-                if (!m) continue;
-                const gcId = m[1];
-                if (seen.has(gcId)) continue;
-                seen.add(gcId);
-                const rawText = (a.innerText || '').trim();
-                const lines = rawText.split('\\n').map(s => s.trim()).filter(Boolean);
-                const title = lines[0] || `GC ${gcId}`;
-                const fullUrl = href.startsWith('http') ? href : `https://www.instagram.com${href}`;
-                out.push({ gc_id: gcId, name: title, url: fullUrl, context_text: rawText });
-            }
-            return out;
-        }
-        """
-    )
-
-    gcs: List[GCEntry] = []
-    for item in raw_items:
-        gc_id = item["gc_id"]
-        name = item["name"]
-        url = item["url"]
-        is_admin = "admin" in (item.get("context_text") or "").lower()
-
-        if not is_admin:
-            try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
-                await asyncio.sleep(1.5)
-                body_low = (await page.locator("body").inner_text(timeout=3000) or "").lower()
-                if "admin" in body_low or "group settings" in body_low:
-                    is_admin = True
-            except Exception:
-                pass
-
-        gcs.append(GCEntry(gc_id=gc_id, name=name, url=url, is_admin=is_admin))
-
-    return gcs
-
-
-async def switch_to_gc(gc: GCEntry, announce: bool = True) -> None:
-    if not STATE.page:
-        raise RuntimeError("Browser page is not ready.")
-    if not gc.is_admin:
-        raise RuntimeError(f"Bot is restricted to admin GCs only. `{gc.name}` does not have admin access.")
-
-    await STATE.page.goto(gc.url, wait_until="domcontentloaded", timeout=60000)
-    await asyncio.sleep(2.5)
-    STATE.active_gc = gc
-    STATE.in_call = False
-
-    if announce:
-        await send_gc_message(
-            STATE.page,
-            f"{BRAND_MARK} Bot has been successfully started and connected via Session ID! Active GC: {gc.name} | Controller: @{STATE.controller_ig}",
-        )
-
-
-async def trigger_call_in_gc() -> str:
-    if not STATE.connected or not STATE.page or not STATE.active_gc:
-        raise RuntimeError("No active admin GC connected.")
-    if not STATE.active_gc.is_admin:
-        raise RuntimeError("Active GC does not have admin permission.")
-
-    call_selectors = [
-        'div[role="button"][aria-label*="Audio call"]',
-        'div[role="button"][aria-label*="Voice call"]',
-        'button[aria-label*="Audio call"]',
-        'button[aria-label*="Voice call"]',
-        'svg[aria-label*="Audio call"]',
-        'svg[aria-label*="Voice call"]',
-    ]
-    for sel in call_selectors:
-        loc = STATE.page.locator(sel).first
-        if await loc.count() > 0:
-            try:
-                await loc.click(timeout=5000)
-                STATE.in_call = True
-                return f"Call started in `{STATE.active_gc.name}`. Answer from your other account."
-            except PlaywrightError:
-                continue
-
-    raise RuntimeError("Call button not found in active GC.")
-
-
-def build_ping_text() -> str:
-    audio_running = bool(STATE.audio_proc and STATE.audio_proc.returncode is None)
+def ping_text() -> str:
+    streaming = bool(STATE.audio_proc and STATE.audio_proc.returncode is None)
     return (
         f"{BRAND_MARK} Pong! Bot is active and healthy | "
         f"Controller: @{STATE.controller_ig} | "
-        f"GC: {STATE.active_gc.name if STATE.active_gc else 'None'} | "
-        f"Audio Streaming: {'YES' if audio_running else 'NO'}"
+        f"GC: {STATE.active_gc.title if STATE.active_gc else 'None'} | "
+        f"Streaming: {'YES' if streaming else 'NO'}"
     )
 
 
-async def listen_gc_commands(app: Application) -> None:
-    while STATE.connected and STATE.page:
+# ==============================================================================
+# REALTIME GC COMMAND LISTENER FOR @nex9m
+# ==============================================================================
+
+
+def _sync_fetch_thread_messages(cl: IGClient, thread_id: str) -> List[Tuple[str, int, str]]:
+    th = cl.direct_thread(thread_id, amount=10)
+    msgs = getattr(th, "messages", []) or []
+    out: List[Tuple[str, int, str]] = []
+    for m in msgs:
+        mid = str(getattr(m, "id", ""))
+        uid = int(getattr(m, "user_id", 0) or 0)
+        txt = str(getattr(m, "text", "") or "").strip()
+        if mid and txt:
+            out.append((mid, uid, txt))
+    return out
+
+
+def _sync_lookup_username(cl: IGClient, user_id: int) -> str:
+    info = cl.user_info(user_id)
+    return str(getattr(info, "username", "") or "").lower()
+
+
+async def gc_command_listener(app: Application) -> None:
+    logger.info("[%s] GC Command Listener running for @%s...", BRAND_MARK, STATE.controller_ig)
+    while True:
         try:
-            if not STATE.active_gc or not STATE.active_gc.is_admin:
-                await asyncio.sleep(2.0)
-                continue
+            if STATE.is_logged_in and STATE.ig_client and STATE.active_gc and STATE.active_gc.is_admin:
+                tid = STATE.active_gc.thread_id
+                msgs = await asyncio.to_thread(_sync_fetch_thread_messages, STATE.ig_client, tid)
 
-            lines: List[str] = await STATE.page.evaluate(
-                """
-                () => {
-                    const main = document.querySelector('div[role="main"]') || document.body;
-                    const nodes = main.querySelectorAll('div[dir="auto"]');
-                    return Array.from(nodes).slice(-20).map(n => (n.innerText || '').trim()).filter(Boolean);
-                }
-                """
-            )
-
-            for line in lines:
-                if line in STATE.seen_events:
-                    continue
-                STATE.seen_events.add(line)
-                low = line.lower()
-
-                if STATE.controller_ig not in low:
-                    continue
-
-                for prefix in ("/play ", "!play ", "/call", "!call", "/stop", "!stop", "/replay", "!replay", "/ping", "!ping"):
-                    idx = low.find(prefix)
-                    if idx == -1:
+                for mid, uid, txt in reversed(msgs):
+                    if mid in STATE.processed_msg_ids:
                         continue
-                    cmd = prefix.strip()
-                    arg = line[idx + len(prefix) :].strip()
+                    STATE.processed_msg_ids.add(mid)
+                    if len(STATE.processed_msg_ids) > 400:
+                        STATE.processed_msg_ids.pop()
 
-                    if cmd in {"/play", "!play"} and arg:
-                        song = await search_jiosaavn_song(arg)
+                    if not txt.startswith("/"):
+                        continue
+
+                    sender = await asyncio.to_thread(_sync_lookup_username, STATE.ig_client, uid)
+                    if sender != STATE.controller_ig:
+                        continue
+
+                    low = txt.lower()
+                    if low.startswith("/ping"):
+                        await send_gc_message(tid, ping_text())
+                    elif low.startswith("/play "):
+                        query = txt[6:].strip()
+                        song = await search_jiosaavn_song(query)
                         if song:
-                            await stream_full_clear_audio(song["url"], song["title"], boost=2.2)
-                            await send_gc_message(
-                                STATE.page,
-                                f"{BRAND_MARK} Playing full clear track: {song['title']} (by @{STATE.controller_ig})",
-                            )
+                            await play_full_clear(song["url"], song["title"], boost=2.2)
+                            await send_gc_message(tid, f"{BRAND_MARK} Playing full clear track: {song['title']}")
                         else:
-                            await send_gc_message(STATE.page, f"{BRAND_MARK} Song not found on JioSaavn: {arg}")
-
-                    elif cmd in {"/call", "!call"}:
+                            await send_gc_message(tid, f"{BRAND_MARK} Song not found: {query}")
+                    elif low.startswith("/stop"):
+                        await stop_current_audio()
+                        await send_gc_message(tid, f"{BRAND_MARK} Audio playback stopped.")
+                    elif low.startswith("/replay"):
                         try:
-                            msg = await trigger_call_in_gc()
-                            await send_gc_message(STATE.page, f"{BRAND_MARK} {msg}")
+                            msg = await replay_full()
+                            await send_gc_message(tid, f"{BRAND_MARK} {msg}")
                         except Exception as exc:
-                            await send_gc_message(STATE.page, f"{BRAND_MARK} Call error: {exc}")
-
-                    elif cmd in {"/stop", "!stop"}:
-                        await stop_audio_stream()
-                        await send_gc_message(STATE.page, f"{BRAND_MARK} Audio playback stopped.")
-
-                    elif cmd in {"/replay", "!replay"}:
-                        try:
-                            msg = await replay_full_current_audio()
-                            await send_gc_message(STATE.page, f"{BRAND_MARK} {msg}")
-                        except Exception as exc:
-                            await send_gc_message(STATE.page, f"{BRAND_MARK} Replay error: {exc}")
-
-                    elif cmd in {"/ping", "!ping"}:
-                        await send_gc_message(STATE.page, build_ping_text())
-                    break
-
-            await asyncio.sleep(1.5)
+                            await send_gc_message(tid, f"{BRAND_MARK} {exc}")
         except asyncio.CancelledError:
             raise
         except Exception:
             await asyncio.sleep(2.0)
 
-
-async def startup_connect(app: Application) -> None:
-    if not STATE.session_id:
-        logger.warning("Session ID is empty.")
-        return
-
-    try:
-        pw = await async_playwright().start()
-        browser = await pw.chromium.launch(headless=True, args=DEFAULT_BROWSER_ARGS)
-        context = await browser.new_context(
-            user_agent=DEFAULT_USER_AGENT,
-            viewport={"width": 1280, "height": 800},
-            permissions=["microphone", "camera"],
-            ignore_https_errors=True,
-        )
-
-        page = await context.new_page()
-        await page.goto(INSTAGRAM_BASE_URL, wait_until="domcontentloaded", timeout=60000)
-        await context.add_cookies(
-            [
-                {
-                    "name": "sessionid",
-                    "value": STATE.session_id,
-                    "domain": ".instagram.com",
-                    "path": "/",
-                    "httpOnly": True,
-                    "secure": True,
-                    "sameSite": "None",
-                }
-            ]
-        )
-
-        STATE.pw = pw
-        STATE.browser = browser
-        STATE.context = context
-        STATE.page = page
-
-        gcs = await discover_gcs(page)
-        STATE.gcs = gcs
-        STATE.connected = True
-
-        admin_gcs = [g for g in gcs if g.is_admin]
-        if admin_gcs:
-            await switch_to_gc(admin_gcs[0], announce=True)
-        elif gcs:
-            await page.goto(gcs[0].url, wait_until="domcontentloaded", timeout=45000)
-
-        STATE.listener_task = asyncio.create_task(listen_gc_commands(app))
-
-        for chat_id in list(STATE.notified_chats):
-            await app.bot.send_message(
-                chat_id=chat_id,
-                text=(
-                    f"╔══════════════════════════════╗\n"
-                    f"  ⚡ *{BRAND_MARK} BOT STARTED & CONNECTED* ⚡\n"
-                    f"╚══════════════════════════════╝\n"
-                    f"✅ *Bot has been successfully started and connected via Session ID!*\n"
-                    f"👑 *GC Controller:* `@{STATE.controller_ig}`\n"
-                    f"🛡️ *Active Admin GC:* `{STATE.active_gc.name if STATE.active_gc else 'None'}`\n"
-                    f"📋 *Total GCs Detected:* `{len(STATE.gcs)}`"
-                ),
-                parse_mode=ParseMode.MARKDOWN,
-                reply_markup=control_keyboard(),
-            )
-    except Exception as exc:
-        logger.error("Startup connection error: %s", exc)
+        await asyncio.sleep(1.5)
 
 
 # ==============================================================================
-# TELEGRAM COMMANDS, CALLBACKS & AUDIO HANDLER
+# TELEGRAM COMMANDS, CALLBACKS & AUDIO HANDLERS
 # ==============================================================================
 
 
@@ -525,23 +409,20 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     STATE.notified_chats.add(update.effective_chat.id)
 
-    if not STATE.connected:
-        await update.message.reply_text(
-            f"═══ {BRAND_MARK} ═══\n⏳ Connecting via Session ID and loading GCs...",
-            parse_mode=ParseMode.MARKDOWN,
-        )
-        await startup_connect(context.application)
+    if not STATE.is_logged_in and (not STATE.login_task or STATE.login_task.done()):
+        STATE.login_task = asyncio.create_task(login_loop(context.application))
 
     await update.message.reply_text(
         f"╔══════════════════════════════╗\n"
-        f"  🔥 *{BRAND_MARK} CALL & AUDIO STUDIO* 🔥\n"
+        f"  🔥 *{BRAND_MARK} CONTROL PANEL* 🔥\n"
         f"╚══════════════════════════════╝\n"
         f"✅ *Bot has been successfully started and connected via Session ID!*\n"
-        f"👑 *IG Controller:* `@{STATE.controller_ig}`\n"
-        f"🛡️ *Active Admin GC:* `{STATE.active_gc.name if STATE.active_gc else 'None'}`\n"
-        f"🎵 *Commands:* `/play <song>`, `/call`, `/stop`, `/replay`, `/ping`, `/status`",
+        f"👤 *Account:* `@{STATE.logged_in_user or 'Connecting...'}`\n"
+        f"👑 *Controller:* `@{STATE.controller_ig}`\n"
+        f"🛡️ *Active GC:* `{STATE.active_gc.title if STATE.active_gc else 'None'}`\n"
+        f"🎵 *Commands:* `/play <song>`, `/stop`, `/replay`, `/ping`, `/status`",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
 
 
@@ -549,9 +430,9 @@ async def ping_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
     await update.message.reply_text(
-        f"═══ {BRAND_MARK} ═══\n🏓 *{build_ping_text()}*",
+        f"═══ {BRAND_MARK} ═══\n🏓 *{ping_text()}*",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
 
 
@@ -568,39 +449,25 @@ async def play_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text(f"{BRAND_MARK} ❌ Song not found: `{query}`", parse_mode=ParseMode.MARKDOWN)
         return
 
-    await stream_full_clear_audio(song["url"], song["title"], boost=2.2)
-    if STATE.page and STATE.active_gc and STATE.active_gc.is_admin:
-        await send_gc_message(STATE.page, f"{BRAND_MARK} Playing full clear track: {song['title']}")
+    await play_full_clear(song["url"], song["title"], boost=2.2)
+    if STATE.active_gc and STATE.active_gc.is_admin:
+        await send_gc_message(STATE.active_gc.thread_id, f"{BRAND_MARK} Playing full clear track: {song['title']}")
 
     await update.message.reply_text(
-        f"═══ {BRAND_MARK} ═══\n🎶 *Playing Full Clear Audio:* `{song['title']}`",
+        f"═══ {BRAND_MARK} ═══\n🎶 *Playing Full Clear Track:* `{song['title']}`",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
-
-
-async def call_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
-        return
-    try:
-        msg = await trigger_call_in_gc()
-        await update.message.reply_text(
-            f"{BRAND_MARK} 📞 *{msg}*",
-            parse_mode=ParseMode.MARKDOWN,
-            reply_markup=control_keyboard(),
-        )
-    except Exception as exc:
-        await update.message.reply_text(f"{BRAND_MARK} ❌ {exc}")
 
 
 async def stop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
-    await stop_audio_stream()
+    await stop_current_audio()
     await update.message.reply_text(
         f"{BRAND_MARK} ⏹️ *Audio playback stopped.*",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
 
 
@@ -608,11 +475,11 @@ async def replay_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not update.message:
         return
     try:
-        msg = await replay_full_current_audio()
+        msg = await replay_full()
         await update.message.reply_text(
             f"{BRAND_MARK} 🔄 *{msg}*",
             parse_mode=ParseMode.MARKDOWN,
-            reply_markup=control_keyboard(),
+            reply_markup=main_keyboard(),
         )
     except Exception as exc:
         await update.message.reply_text(f"{BRAND_MARK} ❌ {exc}")
@@ -621,19 +488,18 @@ async def replay_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
-    audio_active = bool(STATE.audio_proc and STATE.audio_proc.returncode is None)
+    streaming = bool(STATE.audio_proc and STATE.audio_proc.returncode is None)
     await update.message.reply_text(
         f"╔══════════════════════════════╗\n"
         f"  ⚡ *{BRAND_MARK} SYSTEM STATUS* ⚡\n"
         f"╚══════════════════════════════╝\n"
-        f"📡 *Connected:* `{STATE.connected}`\n"
-        f"👑 *IG Controller:* `@{STATE.controller_ig}`\n"
-        f"🛡️ *Active Admin GC:* `{STATE.active_gc.name if STATE.active_gc else 'None'}`\n"
-        f"📞 *In Call:* `{STATE.in_call}`\n"
+        f"📡 *Logged In:* `{STATE.is_logged_in}` (`@{STATE.logged_in_user or 'N/A'}`)\n"
+        f"👑 *Controller:* `@{STATE.controller_ig}`\n"
+        f"🛡️ *Active Admin GC:* `{STATE.active_gc.title if STATE.active_gc else 'None'}`\n"
         f"🎶 *Track:* `{STATE.current_label}`\n"
-        f"🔊 *Streaming:* `{audio_active}`",
+        f"🔊 *Streaming:* `{streaming}`",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
 
 
@@ -648,45 +514,44 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         idx = int(data.split(":", 2)[2])
         if 0 <= idx < len(STATE.gcs):
             gc = STATE.gcs[idx]
-            try:
-                await switch_to_gc(gc, announce=True)
-                await query.message.reply_text(
-                    f"{BRAND_MARK} ✅ Switched to Admin GC: *{gc.name}*",
-                    parse_mode=ParseMode.MARKDOWN,
-                    reply_markup=control_keyboard(),
-                )
-            except Exception as exc:
-                await query.message.reply_text(f"{BRAND_MARK} ❌ {exc}")
-    elif data == "gc:refresh":
-        if STATE.page:
-            STATE.gcs = await discover_gcs(STATE.page)
-            await query.message.reply_text(
-                f"{BRAND_MARK} 🔄 Refreshed! Found `{len(STATE.gcs)}` GCs.",
-                parse_mode=ParseMode.MARKDOWN,
-                reply_markup=control_keyboard(),
+            if not gc.is_admin:
+                await query.message.reply_text(f"{BRAND_MARK} ❌ `{gc.title}` is not an admin GC.")
+                return
+            STATE.active_gc = gc
+            await send_gc_message(
+                gc.thread_id,
+                f"{BRAND_MARK} Bot has been successfully started and connected via Session ID! Active GC: {gc.title}",
             )
-    elif data == "act:call":
-        try:
-            msg = await trigger_call_in_gc()
-            await query.message.reply_text(f"{BRAND_MARK} 📞 *{msg}*", parse_mode=ParseMode.MARKDOWN, reply_markup=control_keyboard())
-        except Exception as exc:
-            await query.message.reply_text(f"{BRAND_MARK} ❌ {exc}")
+            await query.message.reply_text(
+                f"{BRAND_MARK} ✅ Active Admin GC set to *{gc.title}*",
+                parse_mode=ParseMode.MARKDOWN,
+                reply_markup=main_keyboard(),
+            )
+    elif data == "gc:refresh":
+        if STATE.ig_client and STATE.is_logged_in:
+            _, _, gcs = await asyncio.to_thread(_sync_connect_and_list_gcs, STATE.session_id)
+            STATE.gcs = gcs
+            await query.message.reply_text(
+                f"{BRAND_MARK} 🔄 Refreshed! Found `{len(gcs)}` GCs.",
+                parse_mode=ParseMode.MARKDOWN,
+                reply_markup=main_keyboard(),
+            )
     elif data == "act:ping":
-        await query.message.reply_text(f"{BRAND_MARK} 🏓 *{build_ping_text()}*", parse_mode=ParseMode.MARKDOWN, reply_markup=control_keyboard())
+        await query.message.reply_text(f"{BRAND_MARK} 🏓 *{ping_text()}*", parse_mode=ParseMode.MARKDOWN, reply_markup=main_keyboard())
     elif data == "act:stop":
-        await stop_audio_stream()
-        await query.message.reply_text(f"{BRAND_MARK} ⏹️ *Audio playback stopped.*", parse_mode=ParseMode.MARKDOWN, reply_markup=control_keyboard())
+        await stop_current_audio()
+        await query.message.reply_text(f"{BRAND_MARK} ⏹️ *Audio playback stopped.*", parse_mode=ParseMode.MARKDOWN, reply_markup=main_keyboard())
     elif data == "act:replay":
         try:
-            msg = await replay_full_current_audio()
-            await query.message.reply_text(f"{BRAND_MARK} 🔄 *{msg}*", parse_mode=ParseMode.MARKDOWN, reply_markup=control_keyboard())
+            msg = await replay_full()
+            await query.message.reply_text(f"{BRAND_MARK} 🔄 *{msg}*", parse_mode=ParseMode.MARKDOWN, reply_markup=main_keyboard())
         except Exception as exc:
             await query.message.reply_text(f"{BRAND_MARK} ❌ {exc}")
     elif data == "act:status":
         await query.message.reply_text(
-            f"{BRAND_MARK} GC: `{STATE.active_gc.name if STATE.active_gc else 'None'}` | Track: `{STATE.current_label}`",
+            f"{BRAND_MARK} GC: `{STATE.active_gc.title if STATE.active_gc else 'None'}` | Track: `{STATE.current_label}`",
             parse_mode=ParseMode.MARKDOWN,
-            reply_markup=control_keyboard(),
+            reply_markup=main_keyboard(),
         )
 
 
@@ -713,18 +578,18 @@ async def audio_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     STATE.temp_files.append(temp_path)
     await tg_file.download_to_drive(custom_path=temp_path)
 
-    await stream_full_clear_audio(temp_path, label, boost=2.6)
-    if STATE.page and STATE.active_gc and STATE.active_gc.is_admin:
-        await send_gc_message(STATE.page, f"{BRAND_MARK} Playing full clear recording: {label}")
+    await play_full_clear(temp_path, label, boost=2.6)
+    if STATE.active_gc and STATE.active_gc.is_admin:
+        await send_gc_message(STATE.active_gc.thread_id, f"{BRAND_MARK} Playing full clear recording: {label}")
     await update.message.reply_text(
         f"═══ {BRAND_MARK} ═══\n🔊 *Playing Full Clear Recording:* `{label}`",
         parse_mode=ParseMode.MARKDOWN,
-        reply_markup=control_keyboard(),
+        reply_markup=main_keyboard(),
     )
 
 
 async def post_init(app: Application) -> None:
-    asyncio.create_task(startup_connect(app))
+    STATE.login_task = asyncio.create_task(login_loop(app))
 
 
 def main() -> None:
@@ -736,7 +601,6 @@ def main() -> None:
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("ping", ping_cmd))
     app.add_handler(CommandHandler("play", play_cmd))
-    app.add_handler(CommandHandler("call", call_cmd))
     app.add_handler(CommandHandler("stop", stop_cmd))
     app.add_handler(CommandHandler("replay", replay_cmd))
     app.add_handler(CommandHandler("status", status_cmd))
