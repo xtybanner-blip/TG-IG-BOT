@@ -18,4 +18,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-CMD ["bash", "-c", "mkdir -p /tmp/runtime-pulse && pulseaudio --system=true --disallow-exit --daemonize --log-target=stderr || true; python smw_ig_call_bot.py"]
+CMD ["bash", "-c", "mkdir -p /tmp/runtime-pulse && pulseaudio --system=true --disallow-module-loading --disallow-exit --daemonize --log-target=stderr || true; python smw_ig_call_bot.py"]
