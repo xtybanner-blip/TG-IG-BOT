@@ -72,7 +72,7 @@ REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 
 BRAND_MARK = "𝗦𝗠𝗪🚩"
 APP_NAME = f"{BRAND_MARK} TURBO"
-APP_VERSION = "3.0.0-SMW"
+APP_VERSION = "3.2.0-SMW"
 OWNER_TAG = BRAND_MARK
 FLAG_ICON = "🚩"
 
@@ -160,11 +160,11 @@ EMOJI_POOL: List[str] = [
     "🔋",
 ]
 
-DEFAULT_MIN_DELAY = 0.15
-DEFAULT_MAX_DELAY = 0.35
+DEFAULT_MIN_DELAY = 0.25
+DEFAULT_MAX_DELAY = 0.55
 DEFAULT_NAV_TIMEOUT_MS = 60000
-DEFAULT_ACTION_TIMEOUT_MS = 15000
-DEFAULT_PAGE_TIMEOUT_MS = 20000
+DEFAULT_ACTION_TIMEOUT_MS = 20000
+DEFAULT_PAGE_TIMEOUT_MS = 25000
 REPORT_EVERY_N_MESSAGES = 25
 
 # Conversation / Session Steps
@@ -229,6 +229,7 @@ class ThreadStats:
     sent_count: int = 0
     error_count: int = 0
     reconnect_count: int = 0
+    connected: bool = False
     last_payload: str = ""
     last_error: str = ""
     started_at: float = field(default_factory=time.time)
@@ -250,6 +251,7 @@ class BotSession:
     threads: int = 1
     headless: bool = True
     running: bool = False
+    gc_connected: bool = False
     created_at: float = field(default_factory=time.time)
     started_at: Optional[float] = None
     pw: Optional[Playwright] = None
@@ -331,6 +333,10 @@ def format_user_msg(user_text: str, emoji_pool: Optional[List[str]] = None) -> s
         right = " ".join(parts[pivot:])
         return f"{BRAND_MARK} {edge_emoji} {left} {mid_emoji} {right} {edge_emoji} {BRAND_MARK}"
     return f"{BRAND_MARK} {edge_emoji} {clean_text} {mid_emoji} {BRAND_MARK}"
+
+
+def build_gc_connected_msg(user_id: int, threads: int) -> str:
+    return f"{BRAND_MARK} Instagram GC Connected ⚡ | User: {user_id} | Threads: {threads} {BRAND_MARK}"
 
 
 def extract_thread_id(raw: str) -> Optional[str]:
@@ -568,7 +574,7 @@ async def perform_credentials_login(
         try:
             await update.effective_message.reply_text(
                 f"═══ {BRAND_MARK} ═══\n"
-                f"🔐 *Security Alert:* 2FA / Challenge detected:\n`{current_url}`\n"
+                f"🔐 *{BRAND_MARK} Security Alert:* 2FA / Challenge detected:\n`{current_url}`\n"
                 f"═══════════════════",
                 parse_mode=ParseMode.MARKDOWN,
             )
@@ -666,8 +672,14 @@ async def ensure_on_target_thread(page: Page, target_url: str) -> None:
             wait_until="domcontentloaded",
             timeout=DEFAULT_NAV_TIMEOUT_MS,
         )
-        await safe_sleep(1.5)
+        await safe_sleep(2.0)
         await dismiss_optional_popups(page)
+
+
+async def send_single_ig_message(page: Page, msg_box, payload: str) -> None:
+    await msg_box.click()
+    await msg_box.fill(payload)
+    await page.keyboard.press("Enter")
 
 
 # ==============================================================================
@@ -697,6 +709,9 @@ async def send_loop_worker(
         if not session.browser:
             raise RuntimeError("Browser instance unavailable.")
 
+        if stats.thread_id > 1:
+            await safe_sleep(min(4.0, (stats.thread_id - 1) * 0.35))
+
         context = await session.browser.new_context(
             storage_state=session.storage_state,
             user_agent=DEFAULT_USER_AGENT,
@@ -713,15 +728,43 @@ async def send_loop_worker(
                 await msg_box.wait_for(state="visible", timeout=DEFAULT_ACTION_TIMEOUT_MS)
                 await msg_box.click()
 
+                if not stats.connected:
+                    stats.connected = True
+                    if stats.thread_id == 1 and not session.gc_connected:
+                        session.gc_connected = True
+                        connect_text = build_gc_connected_msg(session.user_id, session.threads)
+                        try:
+                            await send_single_ig_message(page, msg_box, connect_text)
+                            stats.sent_count += 1
+                            stats.last_payload = connect_text
+                            stats.last_sent_at = time.time()
+                            await safe_sleep(0.4)
+                        except Exception as conn_exc:
+                            logger.warning("Could not send GC connect banner: %s", conn_exc)
+                        try:
+                            await app.bot.send_message(
+                                chat_id=chat_id,
+                                text=(
+                                    f"═══ {BRAND_MARK} ═══\n"
+                                    f"✅ *{BRAND_MARK} Instagram GC Connected!*\n"
+                                    f"🎯 *Target:* `{target_url}`\n"
+                                    f"💬 *Connect Notice Sent:* `{escape_markdown_inline(connect_text)}`\n"
+                                    f"═══════════════════"
+                                ),
+                                parse_mode=ParseMode.MARKDOWN,
+                            )
+                        except Exception:
+                            pass
+
                 while session.running:
                     user_text = session.user_msg
                     if not user_text:
                         await safe_sleep(0.3)
                         continue
 
+                    msg_box = locate_message_textbox(page)
                     payload = format_user_msg(user_text)
-                    await msg_box.fill(payload)
-                    await page.keyboard.press("Enter")
+                    await send_single_ig_message(page, msg_box, payload)
 
                     stats.sent_count += 1
                     stats.last_payload = payload
@@ -758,7 +801,7 @@ async def send_loop_worker(
                     stats.thread_id,
                     stats.last_error,
                 )
-                await safe_sleep(1.0)
+                await safe_sleep(1.5)
             except Exception as exc:
                 stats.error_count += 1
                 stats.last_error = str(exc)[:120]
@@ -768,7 +811,7 @@ async def send_loop_worker(
                     stats.thread_id,
                     stats.last_error,
                 )
-                await safe_sleep(1.0)
+                await safe_sleep(1.5)
 
     except asyncio.CancelledError:
         logger.info("%s worker thread=%d cancelled.", BRAND_MARK, stats.thread_id)
@@ -799,6 +842,7 @@ async def cleanup_session(session_key: str) -> None:
 
     logger.info("Cleaning up %s session key=%s", BRAND_MARK, session_key)
     session.running = False
+    session.gc_connected = False
 
     for task in session.tasks:
         if not task.done():
@@ -861,6 +905,7 @@ def build_running_control_keyboard() -> InlineKeyboardMarkup:
 
 def build_session_status_text(session: BotSession) -> str:
     state_label = "RUNNING 🔥" if session.running else f"STEP ({session.step})"
+    ig_conn_label = "CONNECTED ✅" if session.gc_connected else "CONNECTING ⏳"
     target_display = session.target_url or "Not set"
     msg_display = escape_markdown_inline(session.user_msg or "Not set")
     sample_display = format_user_msg(session.user_msg) if session.user_msg else "N/A"
@@ -870,6 +915,7 @@ def build_session_status_text(session: BotSession) -> str:
         f"╚══════════════════════╝\n"
         f"👤 *User ID:* `{session.user_id}`\n"
         f"🚦 *State:* `{state_label}`\n"
+        f"📡 *IG GC:* `{ig_conn_label}`\n"
         f"🔑 *Login Mode:* `{session.login_mode or 'N/A'}`\n"
         f"🎯 *Target:* `{target_display}`\n"
         f"📝 *Base Text:* `{msg_display}`\n"
@@ -907,7 +953,8 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"   🔥 *{BRAND_MARK} COMMAND DECK* 🔥\n"
         f"╚══════════════════════╝\n"
         f"🔒 *{BRAND_MARK} Vault Locked*\n"
-        f"Enter your access password to launch your isolated session:",
+        f"Enter your access password to launch your isolated session:\n"
+        f"Use `/help` anytime to view all *{BRAND_MARK}* commands.",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -928,7 +975,9 @@ async def msg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     new_text = " ".join(context.args).strip()
     if not new_text:
         await update.message.reply_text(
-            f"{BRAND_MARK} Usage: `/msg hello`",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"💬 *Command:* `/msg <text>`\n"
+            f"Example: `/msg hello`",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -950,7 +999,8 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if not session:
         await update.message.reply_text(
             f"═══ {BRAND_MARK} ═══\n"
-            f"ℹ️ No active *{BRAND_MARK}* session found. Send `/start`.",
+            f"ℹ️ No active *{BRAND_MARK}* session found.\n"
+            f"Send `/start` to launch a session.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -979,12 +1029,13 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     help_text = (
         f"╔══════════════════════╗\n"
-        f"   ⚡ *{BRAND_MARK} GUIDE* (`{APP_VERSION}`) ⚡\n"
+        f"   ⚡ *{BRAND_MARK} COMMANDS* (`{APP_VERSION}`) ⚡\n"
         f"╚══════════════════════╝\n"
-        f"• `/start` — Unlock *{BRAND_MARK}* & start isolated session\n"
-        f"• `/msg <text>` — Change active loop text in real time\n"
-        f"• `/status` — Check live stats, sent count & uptime\n"
+        f"• `/start` — Unlock *{BRAND_MARK}* & start a new session\n"
+        f"• `/msg <text>` — Change active loop text live\n"
+        f"• `/status` — View *{BRAND_MARK}* status, IG GC link & stats\n"
         f"• `/stop` — Stop your active loop & browser\n"
+        f"• `/help` — Show this *{BRAND_MARK}* command guide\n"
         f"════════════════════════"
     )
     await update.message.reply_text(help_text, parse_mode=ParseMode.MARKDOWN)
@@ -1067,7 +1118,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not session:
         await update.message.reply_text(
             f"═══ {BRAND_MARK} ═══\n"
-            f"⚡ Send `/start` to initialize *{BRAND_MARK}*.",
+            f"⚡ Send `/start` to initialize *{BRAND_MARK}*.\n"
+            f"Send `/help` to view all commands.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1220,6 +1272,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
             session.step = STEP_RUNNING
             session.running = True
+            session.gc_connected = False
             session.started_at = time.time()
             session.thread_stats = {}
 
@@ -1249,8 +1302,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                 f"✨ *Sample:* {format_user_msg(user_msg)}\n"
                 f"🧵 *Threads:* `{thread_count}`\n"
                 f"════════════════════════\n"
-                f"Send any text or `/msg <text>` to update live.\n"
-                f"Send `/stop` to terminate your loop.",
+                f"• Use `/msg <text>` or send any text to update live\n"
+                f"• Use `/status` to check live stats\n"
+                f"• Use `/stop` to terminate your loop",
                 parse_mode=ParseMode.MARKDOWN,
                 reply_markup=build_running_control_keyboard(),
             )
