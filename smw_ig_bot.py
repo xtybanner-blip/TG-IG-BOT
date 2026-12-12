@@ -64,15 +64,16 @@ from telegram.ext import (
 )
 
 # ==============================================================================
-# SMW CONFIGURATION & CONSTANTS
+# 𝗦𝗠𝗪🚩 CONFIGURATION & CONSTANTS
 # ==============================================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "9288421952:AAH_2XoFSY7c60cNbZkXl7iqk0igt09TSEc").strip()
 REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 
-APP_NAME = "SMW-IG-TURBO"
-APP_VERSION = "2.7.1-SMW"
-OWNER_TAG = "SMW"
+BRAND_MARK = "𝗦𝗠𝗪🚩"
+APP_NAME = f"{BRAND_MARK} TURBO"
+APP_VERSION = "3.0.0-SMW"
+OWNER_TAG = BRAND_MARK
 FLAG_ICON = "🚩"
 
 INSTAGRAM_BASE_URL = "https://www.instagram.com/"
@@ -185,7 +186,7 @@ STEP_RUNNING = "running"
 
 
 def configure_logging() -> logging.Logger:
-    logger = logging.getLogger(APP_NAME)
+    logger = logging.getLogger("SMW-IG-TURBO")
     if logger.handlers:
         return logger
 
@@ -328,8 +329,8 @@ def format_user_msg(user_text: str, emoji_pool: Optional[List[str]] = None) -> s
         pivot = max(1, len(parts) // 2)
         left = " ".join(parts[:pivot])
         right = " ".join(parts[pivot:])
-        return f"{FLAG_ICON} {edge_emoji} {left} {mid_emoji} {right} {edge_emoji} {FLAG_ICON}"
-    return f"{FLAG_ICON}{edge_emoji}{clean_text}{mid_emoji}{edge_emoji}{FLAG_ICON}"
+        return f"{BRAND_MARK} {edge_emoji} {left} {mid_emoji} {right} {edge_emoji} {BRAND_MARK}"
+    return f"{BRAND_MARK} {edge_emoji} {clean_text} {mid_emoji} {BRAND_MARK}"
 
 
 def extract_thread_id(raw: str) -> Optional[str]:
@@ -566,7 +567,9 @@ async def perform_credentials_login(
     if "challenge" in current_url or "two_factor" in current_url:
         try:
             await update.effective_message.reply_text(
-                f"{FLAG_ICON} *SMW Security Alert:* 2FA / Challenge detected:\n{current_url}",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"🔐 *Security Alert:* 2FA / Challenge detected:\n`{current_url}`\n"
+                f"═══════════════════",
                 parse_mode=ParseMode.MARKDOWN,
             )
         except Exception:
@@ -683,7 +686,8 @@ async def send_loop_worker(
     page: Optional[Page] = None
 
     logger.info(
-        "Starting SMW worker thread=%d key=%s target=%s",
+        "Starting %s worker thread=%d key=%s target=%s",
+        BRAND_MARK,
         stats.thread_id,
         session.session_key,
         target_url,
@@ -728,10 +732,11 @@ async def send_loop_worker(
                             await app.bot.send_message(
                                 chat_id=chat_id,
                                 text=(
-                                    f"{FLAG_ICON} *{APP_NAME} LIVE UPDATE*\n"
-                                    f"• Sent (Thread #{stats.thread_id}): `{stats.sent_count}`\n"
-                                    f"• Total Sent: `{session.total_sent()}`\n"
-                                    f"• Latest: {payload}"
+                                    f"═══ {BRAND_MARK} LIVE PULSE ═══\n"
+                                    f"⚡ *Thread #{stats.thread_id} Sent:* `{stats.sent_count}`\n"
+                                    f"🔥 *Total Sent:* `{session.total_sent()}`\n"
+                                    f"💬 *Latest:* {payload}\n"
+                                    f"══════════════════════"
                                 ),
                                 parse_mode=ParseMode.MARKDOWN,
                             )
@@ -748,7 +753,8 @@ async def send_loop_worker(
                 stats.reconnect_count += 1
                 stats.last_error = str(pw_exc)[:120]
                 logger.warning(
-                    "SMW worker thread=%d transient browser issue: %s",
+                    "%s worker thread=%d transient browser issue: %s",
+                    BRAND_MARK,
                     stats.thread_id,
                     stats.last_error,
                 )
@@ -757,14 +763,15 @@ async def send_loop_worker(
                 stats.error_count += 1
                 stats.last_error = str(exc)[:120]
                 logger.error(
-                    "SMW worker thread=%d unexpected error: %s",
+                    "%s worker thread=%d unexpected error: %s",
+                    BRAND_MARK,
                     stats.thread_id,
                     stats.last_error,
                 )
                 await safe_sleep(1.0)
 
     except asyncio.CancelledError:
-        logger.info("SMW worker thread=%d cancelled.", stats.thread_id)
+        logger.info("%s worker thread=%d cancelled.", BRAND_MARK, stats.thread_id)
     finally:
         if page:
             try:
@@ -777,7 +784,8 @@ async def send_loop_worker(
             except Exception:
                 pass
         logger.info(
-            "SMW worker thread=%d stopped (sent=%d, errors=%d).",
+            "%s worker thread=%d stopped (sent=%d, errors=%d).",
+            BRAND_MARK,
             stats.thread_id,
             stats.sent_count,
             stats.error_count,
@@ -789,7 +797,7 @@ async def cleanup_session(session_key: str) -> None:
     if not session:
         return
 
-    logger.info("Cleaning up SMW session key=%s", session_key)
+    logger.info("Cleaning up %s session key=%s", BRAND_MARK, session_key)
     session.running = False
 
     for task in session.tasks:
@@ -830,11 +838,11 @@ def build_login_mode_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton(f"{FLAG_ICON} Username + Password", callback_data="mode:creds"),
-                InlineKeyboardButton(f"{FLAG_ICON} Session ID", callback_data="mode:sessionid"),
+                InlineKeyboardButton(f"{BRAND_MARK} Username + Pass", callback_data="mode:creds"),
+                InlineKeyboardButton(f"{BRAND_MARK} Session ID", callback_data="mode:sessionid"),
             ],
             [
-                InlineKeyboardButton(f"{FLAG_ICON} Cancel / Reset", callback_data="action:cancel"),
+                InlineKeyboardButton(f"{BRAND_MARK} Reset Session", callback_data="action:cancel"),
             ],
         ]
     )
@@ -844,32 +852,34 @@ def build_running_control_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton(f"{FLAG_ICON} SMW Stats", callback_data="action:stats"),
-                InlineKeyboardButton(f"{FLAG_ICON} Stop Loop", callback_data="action:stop"),
+                InlineKeyboardButton(f"{BRAND_MARK} Live Stats", callback_data="action:stats"),
+                InlineKeyboardButton(f"{BRAND_MARK} Stop Loop", callback_data="action:stop"),
             ]
         ]
     )
 
 
 def build_session_status_text(session: BotSession) -> str:
-    state_label = "RUNNING" if session.running else f"STEP ({session.step})"
+    state_label = "RUNNING 🔥" if session.running else f"STEP ({session.step})"
     target_display = session.target_url or "Not set"
     msg_display = escape_markdown_inline(session.user_msg or "Not set")
     sample_display = format_user_msg(session.user_msg) if session.user_msg else "N/A"
     return (
-        f"{FLAG_ICON} *{APP_NAME} Session Status* {FLAG_ICON}\n"
-        f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"• *User ID:* `{session.user_id}`\n"
-        f"• *State:* `{state_label}`\n"
-        f"• *Login Mode:* `{session.login_mode or 'N/A'}`\n"
-        f"• *Target:* `{target_display}`\n"
-        f"• *Base Text:* `{msg_display}`\n"
-        f"• *Sample Output:* {sample_display}\n"
-        f"• *Threads:* `{session.threads}`\n"
-        f"• *Headless:* `{'yes' if session.headless else 'no'}`\n"
-        f"• *Total Sent:* `{session.total_sent()}`\n"
-        f"• *Errors / Reconnects:* `{session.total_errors()}`\n"
-        f"• *Uptime:* `{format_duration(session.uptime_seconds())}`"
+        f"╔══════════════════════╗\n"
+        f"   ⚡ *{BRAND_MARK} STATUS PANEL* ⚡\n"
+        f"╚══════════════════════╝\n"
+        f"👤 *User ID:* `{session.user_id}`\n"
+        f"🚦 *State:* `{state_label}`\n"
+        f"🔑 *Login Mode:* `{session.login_mode or 'N/A'}`\n"
+        f"🎯 *Target:* `{target_display}`\n"
+        f"📝 *Base Text:* `{msg_display}`\n"
+        f"✨ *Sample:* {sample_display}\n"
+        f"🧵 *Threads:* `{session.threads}`\n"
+        f"👻 *Headless:* `{'yes' if session.headless else 'no'}`\n"
+        f"🚀 *Total Sent:* `{session.total_sent()}`\n"
+        f"⚠️ *Errors:* `{session.total_errors()}`\n"
+        f"⏱️ *Uptime:* `{format_duration(session.uptime_seconds())}`\n"
+        f"════════════════════════"
     )
 
 
@@ -893,8 +903,11 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         step=STEP_AWAITING_PASSWORD,
     )
     await update.message.reply_text(
-        f"{FLAG_ICON} *{APP_NAME}* {FLAG_ICON}\n"
-        "SMW session is locked. Please enter the access password to continue:",
+        f"╔══════════════════════╗\n"
+        f"   🔥 *{BRAND_MARK} COMMAND DECK* 🔥\n"
+        f"╚══════════════════════╝\n"
+        f"🔒 *{BRAND_MARK} Vault Locked*\n"
+        f"Enter your access password to launch your isolated session:",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -905,20 +918,27 @@ async def msg_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     session = get_session(update)
     if not session or not session.running:
         await update.message.reply_text(
-            f"{FLAG_ICON} No active *{APP_NAME}* loop is running. Send `/start` first.",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"⚠️ No active *{BRAND_MARK}* loop is running.\n"
+            f"Send `/start` to begin.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
 
     new_text = " ".join(context.args).strip()
     if not new_text:
-        await update.message.reply_text("Usage: `/msg hello`", parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(
+            f"{BRAND_MARK} Usage: `/msg hello`",
+            parse_mode=ParseMode.MARKDOWN,
+        )
         return
 
     session.user_msg = new_text
     await update.message.reply_text(
-        f"{FLAG_ICON} *{APP_NAME} Live Text Updated:* `{escape_markdown_inline(new_text)}`\n"
-        f"{FLAG_ICON} *Sample:* {format_user_msg(new_text)}",
+        f"═══ {BRAND_MARK} ═══\n"
+        f"⚡ *Live Text Updated:* `{escape_markdown_inline(new_text)}`\n"
+        f"✨ *Preview:* {format_user_msg(new_text)}\n"
+        f"═══════════════════",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -929,7 +949,8 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     session = get_session(update)
     if not session:
         await update.message.reply_text(
-            f"{FLAG_ICON} No active *{APP_NAME}* session found. Send `/start`.",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"ℹ️ No active *{BRAND_MARK}* session found. Send `/start`.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -946,7 +967,9 @@ async def stop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     key = make_session_key(update.effective_user.id, update.effective_chat.id)
     await cleanup_session(key)
     await update.message.reply_text(
-        f"{FLAG_ICON} Your *{APP_NAME}* loop and browser session have been stopped.",
+        f"═══ {BRAND_MARK} ═══\n"
+        f"🛑 *{BRAND_MARK} Loop & Browser Stopped*\n"
+        f"Your isolated session is cleanly closed.",
         parse_mode=ParseMode.MARKDOWN,
     )
 
@@ -955,12 +978,14 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message:
         return
     help_text = (
-        f"{FLAG_ICON} *{APP_NAME}* (`{APP_VERSION}`) {FLAG_ICON}\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "• `/start` — Start your isolated SMW session with password\n"
-        "• `/msg <text>` — Update active loop message text live\n"
-        "• `/status` — View live loop stats and uptime\n"
-        "• `/stop` — Stop your active loop and browser"
+        f"╔══════════════════════╗\n"
+        f"   ⚡ *{BRAND_MARK} GUIDE* (`{APP_VERSION}`) ⚡\n"
+        f"╚══════════════════════╝\n"
+        f"• `/start` — Unlock *{BRAND_MARK}* & start isolated session\n"
+        f"• `/msg <text>` — Change active loop text in real time\n"
+        f"• `/status` — Check live stats, sent count & uptime\n"
+        f"• `/stop` — Stop your active loop & browser\n"
+        f"════════════════════════"
     )
     await update.message.reply_text(help_text, parse_mode=ParseMode.MARKDOWN)
 
@@ -988,7 +1013,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if data == "action:cancel":
         await cleanup_session(key)
         await query.message.reply_text(
-            f"{FLAG_ICON} *{APP_NAME}* session has been reset. Send `/start`.",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🧹 *{BRAND_MARK} Session Reset*\n"
+            f"Send `/start` whenever you are ready.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1003,7 +1030,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if data == "action:stop":
         await cleanup_session(key)
         await query.message.reply_text(
-            f"{FLAG_ICON} *{APP_NAME}* loop and browser session have been stopped.",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🛑 *{BRAND_MARK} Loop & Browser Stopped*",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1014,13 +1042,16 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         if mode == "sessionid":
             session.step = STEP_AWAITING_SESSIONID
             await query.message.reply_text(
-                f"{FLAG_ICON} Send your Instagram `sessionid` (message will be auto-deleted for safety):",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"🪪 Paste your Instagram `sessionid` below\n"
+                f"_(Auto-deleted after capture for your safety)_",
                 parse_mode=ParseMode.MARKDOWN,
             )
         else:
             session.step = STEP_AWAITING_USERNAME
             await query.message.reply_text(
-                f"{FLAG_ICON} Send your Instagram *Username*:",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"🔐 Enter your Instagram *Username*:",
                 parse_mode=ParseMode.MARKDOWN,
             )
 
@@ -1035,7 +1066,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     session = SESSIONS.get(key)
     if not session:
         await update.message.reply_text(
-            f"{FLAG_ICON} Send `/start` to begin *{APP_NAME}*.",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"⚡ Send `/start` to initialize *{BRAND_MARK}*.",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1048,13 +1080,16 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         if text != REQUIRED_PASSWORD:
             session.failed_attempts += 1
             await update.message.reply_text(
-                f"{FLAG_ICON} Invalid password. *{APP_NAME}* access denied.",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"❌ Invalid password. *{BRAND_MARK}* access denied.",
                 parse_mode=ParseMode.MARKDOWN,
             )
             return
         session.step = STEP_CHOOSING_LOGIN_MODE
         await update.message.reply_text(
-            f"{FLAG_ICON} *{APP_NAME} Password Accepted!* Select login method:",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"✅ *{BRAND_MARK} Access Granted!*\n"
+            f"Choose your Instagram login mode:",
             parse_mode=ParseMode.MARKDOWN,
             reply_markup=build_login_mode_keyboard(),
         )
@@ -1064,7 +1099,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if step == STEP_AWAITING_SESSIONID:
         if not text:
             await update.message.reply_text(
-                f"{FLAG_ICON} Please send a valid `sessionid`:",
+                f"{BRAND_MARK} Please send a valid `sessionid`:",
                 parse_mode=ParseMode.MARKDOWN,
             )
             return
@@ -1075,8 +1110,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             pass
         session.step = STEP_AWAITING_TARGET_GC
         await update.message.reply_text(
-            f"{FLAG_ICON} Send target GC/chat URL or numeric thread ID:\n"
-            "(Example: `https://www.instagram.com/direct/t/123456789/` or `123456789`)",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🎯 Send target GC/chat URL or numeric thread ID:\n"
+            f"`https://www.instagram.com/direct/t/123456789/` or `123456789`",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1084,12 +1120,13 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     # 3. Username input
     if step == STEP_AWAITING_USERNAME:
         if not text:
-            await update.message.reply_text(f"{FLAG_ICON} Username cannot be empty:")
+            await update.message.reply_text(f"{BRAND_MARK} Username cannot be empty:")
             return
         session.username = text
         session.step = STEP_AWAITING_PASSWORD_INPUT
         await update.message.reply_text(
-            f"{FLAG_ICON} Send your Instagram *Password*:",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🔑 Enter your Instagram *Password*:",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1097,7 +1134,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     # 4. Password input
     if step == STEP_AWAITING_PASSWORD_INPUT:
         if not text:
-            await update.message.reply_text(f"{FLAG_ICON} Password cannot be empty:")
+            await update.message.reply_text(f"{BRAND_MARK} Password cannot be empty:")
             return
         session.password = text
         try:
@@ -1106,8 +1143,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             pass
         session.step = STEP_AWAITING_TARGET_GC
         await update.message.reply_text(
-            f"{FLAG_ICON} Send target GC/chat URL or numeric thread ID:\n"
-            "(Example: `https://www.instagram.com/direct/t/123456789/` or `123456789`)",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🎯 Send target GC/chat URL or numeric thread ID:\n"
+            f"`https://www.instagram.com/direct/t/123456789/` or `123456789`",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1117,15 +1155,17 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         normalized = normalize_gc_target(text)
         if not normalized or not is_valid_target_url(normalized):
             await update.message.reply_text(
-                f"{FLAG_ICON} Send a valid GC/chat URL or numeric thread ID:\n"
-                "(Example: `https://www.instagram.com/direct/t/123456789/` or `123456789`)",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"⚠️ Send a valid GC/chat URL or numeric thread ID:\n"
+                f"`https://www.instagram.com/direct/t/123456789/` or `123456789`",
                 parse_mode=ParseMode.MARKDOWN,
             )
             return
         session.target_url = normalized
         session.step = STEP_AWAITING_USER_MSG
         await update.message.reply_text(
-            f"{FLAG_ICON} Enter message text to send (Example: `hello`):",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"💬 Enter message text to send (Example: `hello`):",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1133,23 +1173,31 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     # 6. Message text input
     if step == STEP_AWAITING_USER_MSG:
         if not text:
-            await update.message.reply_text(f"{FLAG_ICON} Message text cannot be empty:")
+            await update.message.reply_text(f"{BRAND_MARK} Message text cannot be empty:")
             return
         session.user_msg = text
         session.step = STEP_AWAITING_THREADS
-        await update.message.reply_text(f"{FLAG_ICON} Enter thread count (1-16, default `1`):", parse_mode=ParseMode.MARKDOWN)
+        await update.message.reply_text(
+            f"═══ {BRAND_MARK} ═══\n"
+            f"🧵 Enter thread count (`1-16`, default `1`):",
+            parse_mode=ParseMode.MARKDOWN,
+        )
         return
 
     # 7. Threads count input
     if step == STEP_AWAITING_THREADS:
         parsed_threads = parse_thread_count(text, default=1, max_threads=16)
         if parsed_threads is None:
-            await update.message.reply_text(f"{FLAG_ICON} Enter a valid number (1-16) or `skip`:", parse_mode=ParseMode.MARKDOWN)
+            await update.message.reply_text(
+                f"{BRAND_MARK} Enter a valid number (`1-16`) or `skip`:",
+                parse_mode=ParseMode.MARKDOWN,
+            )
             return
         session.threads = parsed_threads
         session.step = STEP_AWAITING_HEADLESS
         await update.message.reply_text(
-            f"{FLAG_ICON} Headless mode? (`yes`/`no`, default `yes`):",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"👻 Headless mode? (`yes`/`no`, default `yes`):",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1159,7 +1207,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         session.headless = parse_boolean_choice(text, default=True)
         session.step = STEP_LOGGING_IN
         await update.message.reply_text(
-            f"{FLAG_ICON} Starting *{APP_NAME}* login and loop...",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"⚡ Igniting *{BRAND_MARK}* login & turbo engine...",
             parse_mode=ParseMode.MARKDOWN,
         )
 
@@ -1192,20 +1241,26 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             session.tasks = tasks
 
             await update.message.reply_text(
-                f"{FLAG_ICON} *{APP_NAME} LOOP STARTED!* {FLAG_ICON}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"• *User ID:* `{user_id}`\n"
-                f"• *Target:* `{target_url}`\n"
-                f"• *Sample:* {format_user_msg(user_msg)}\n"
-                f"• *Threads:* `{thread_count}`\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"Send any text or `/msg <text>` to update live. Send `/stop` to halt.",
+                f"╔══════════════════════╗\n"
+                f"   🚀 *{BRAND_MARK} LOOP ENGAGED* 🚀\n"
+                f"╚══════════════════════╝\n"
+                f"👤 *User ID:* `{user_id}`\n"
+                f"🎯 *Target:* `{target_url}`\n"
+                f"✨ *Sample:* {format_user_msg(user_msg)}\n"
+                f"🧵 *Threads:* `{thread_count}`\n"
+                f"════════════════════════\n"
+                f"Send any text or `/msg <text>` to update live.\n"
+                f"Send `/stop` to terminate your loop.",
                 parse_mode=ParseMode.MARKDOWN,
                 reply_markup=build_running_control_keyboard(),
             )
         except Exception as exc:
-            logger.error("SMW session launch failed for key=%s: %s", key, exc)
-            await update.message.reply_text(f"{FLAG_ICON} Error: {exc}")
+            logger.error("%s session launch failed for key=%s: %s", BRAND_MARK, key, exc)
+            await update.message.reply_text(
+                f"═══ {BRAND_MARK} ═══\n"
+                f"❌ *Error:* `{escape_markdown_inline(str(exc))}`",
+                parse_mode=ParseMode.MARKDOWN,
+            )
             await cleanup_session(key)
         return
 
@@ -1215,8 +1270,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             return
         session.user_msg = text
         await update.message.reply_text(
-            f"{FLAG_ICON} *{APP_NAME} Live Text Updated:* `{escape_markdown_inline(text)}`\n"
-            f"{FLAG_ICON} *Sample:* {format_user_msg(text)}",
+            f"═══ {BRAND_MARK} ═══\n"
+            f"⚡ *Live Text Updated:* `{escape_markdown_inline(text)}`\n"
+            f"✨ *Preview:* {format_user_msg(text)}\n"
+            f"═══════════════════",
             parse_mode=ParseMode.MARKDOWN,
         )
         return
@@ -1238,7 +1295,8 @@ async def global_error_handler(update: object, context: ContextTypes.DEFAULT_TYP
     if isinstance(update, Update) and update.effective_message:
         try:
             await update.effective_message.reply_text(
-                f"{FLAG_ICON} A technical error occurred. Use `/stop` or `/start` if needed.",
+                f"═══ {BRAND_MARK} ═══\n"
+                f"⚠️ A technical error occurred. Use `/stop` or `/start`.",
                 parse_mode=ParseMode.MARKDOWN,
             )
         except Exception:
@@ -1268,7 +1326,7 @@ def main() -> None:
         sys.exit(1)
     logger.info("Booting %s v%s at %s", APP_NAME, APP_VERSION, now_str())
     app = build_application(BOT_TOKEN)
-    print(f"{APP_NAME} {FLAG_ICON} running (password='{REQUIRED_PASSWORD}', isolated multi-user sessions)...")
+    print(f"{BRAND_MARK} running (password='{REQUIRED_PASSWORD}', isolated multi-user sessions)...")
     app.run_polling(drop_pending_updates=False)
 
 
