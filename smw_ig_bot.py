@@ -20,7 +20,33 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
     async_playwright,
 )
-from playwright_stealth import stealth_async
+
+try:
+    from playwright_stealth import stealth_async as _external_stealth_async
+except Exception:
+    _external_stealth_async = None
+
+
+async def stealth_async(page: Page) -> None:
+    if _external_stealth_async is not None:
+        try:
+            await _external_stealth_async(page)
+            return
+        except Exception:
+            pass
+    try:
+        await page.add_init_script(
+            """
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.chrome = window.chrome || { runtime: {} };
+            Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+            Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+            """
+        )
+    except Exception:
+        pass
+
+
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -45,7 +71,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "9288421952:AAH_2XoFSY7c60cNbZkXl7iqk0igt09TS
 REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 
 APP_NAME = "SMW-IG-TURBO"
-APP_VERSION = "2.7.0-SMW"
+APP_VERSION = "2.7.1-SMW"
 OWNER_TAG = "SMW"
 FLAG_ICON = "🚩"
 
