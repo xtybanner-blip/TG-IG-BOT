@@ -72,7 +72,7 @@ REQUIRED_PASSWORD = os.getenv("BOT_PASSWORD", "SMW295").strip()
 
 BRAND_MARK = "𝗦𝗠𝗪🚩"
 APP_NAME = f"{BRAND_MARK} TURBO"
-APP_VERSION = "3.2.0-SMW"
+APP_VERSION = "3.2.1-SMW"
 OWNER_TAG = BRAND_MARK
 FLAG_ICON = "🚩"
 
@@ -724,7 +724,7 @@ async def send_loop_worker(
         while session.running:
             try:
                 await ensure_on_target_thread(page, target_url)
-                msg_box = locate_message_textbox(page)
+                msg_box = await locate_message_textbox(page)
                 await msg_box.wait_for(state="visible", timeout=DEFAULT_ACTION_TIMEOUT_MS)
                 await msg_box.click()
 
@@ -762,7 +762,7 @@ async def send_loop_worker(
                         await safe_sleep(0.3)
                         continue
 
-                    msg_box = locate_message_textbox(page)
+                    msg_box = await locate_message_textbox(page)
                     payload = format_user_msg(user_text)
                     await send_single_ig_message(page, msg_box, payload)
 
