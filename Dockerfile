@@ -1,12 +1,20 @@
-FROM mcr.microsoft.com/playwright/python:v1.49.1-noble
+FROM mcr.microsoft.com/playwright/python:v1.49.1-jammy
+
+ENV PYTHONUNBUFFERED=1
+ENV PULSE_SERVER=unix:/tmp/pulse-socket
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    pulseaudio \
+    alsa-utils \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY smw_ig_bot.py .
+COPY . .
 
-ENV PYTHONUNBUFFERED=1
-
-CMD ["python", "smw_ig_bot.py"]
+CMD ["bash", "-c", "pulseaudio --start --exit-idle-time=-1 --log-target=stderr || true; python smw_ig_call_bot.py"]
